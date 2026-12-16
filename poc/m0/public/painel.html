@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Painel M0</title>
+<style>
+  body { margin: 0; padding: 16px 20px; background: #14161a; color: #e8e8e8; font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  .topo { display: flex; gap: 24px; align-items: flex-start; margin-bottom: 16px; }
+  #qr { width: 180px; height: 180px; background: #fff; padding: 6px; border-radius: 6px; }
+  code { background: #23262d; padding: 2px 6px; border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2c3038; white-space: nowrap; }
+  th { color: #9aa0a6; font-weight: 500; }
+  .bom { color: #81c995; } .atencao { color: #fdd663; } .falha { color: #f28b82; }
+  .grade { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 16px; }
+  .grade iframe { width: 100%; aspect-ratio: 16/9; border: 0; background: #000; }
+  button { background: #2c3038; color: inherit; border: 1px solid #444; border-radius: 4px; padding: 3px 8px; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="topo">
+  <img id="qr" src="/api/qr.svg" alt="QR code para os celulares">
+  <div>
+    <h1>Mesa de Corte · prova de conceito M0</h1>
+    <p>Celulares: leiam o QR ou abram <code id="url">…</code></p>
+    <p>Atraso: abra <a href="/relogio" target="_blank">/relogio</a> em tela cheia, filme com o celular, e compare com o viewer com <code>?relogio=1</code>.</p>
+    <p>Fontes para o OBS: <code>http://127.0.0.1:8787/viewer/cam1</code> (WHEP) ou <code>rtsp://127.0.0.1:8554/cam1</code> (fonte de mídia).</p>
+    <label><input type="checkbox" id="mostrarVideo"> mostrar vídeo (cada câmera é decodificada mais uma vez)</label>
+  </div>
+</div>
+<table>
+  <thead><tr>
+    <th>Lugar</th><th>Estado</th><th>MediaMTX</th><th>Codec</th><th>Enviando</th><th>Alvo</th><th>Câmera entrega</th>
+    <th>Sai</th><th>qps</th><th>Limitação</th><th>RTT</th><th>Perda</th><th>Bateria</th><th>Aparelho</th><th></th>
+  </tr></thead>
+  <tbody id="linhas"></tbody>
+</table>
+<div class="grade" id="grade"></div>
+<script type="module">
+import { fmtMb } from '/comum.js';
+const $ = (id) => document.getElementById(id);
+const LUGARES = ['cam1', 'cam2', 'cam3', 'cam4', 'cam5', 'cam6'];
+
+function aparelho(ua = '') {
+  if (/iPhone|iPad/.test(ua)) return 'iPhone ' + (ua.match(/OS (\d+[_\d]*)/)?.[1]?.replace(/_/g, '.') || '');
+  if (/Android/.test(ua)) return (ua.match(/Android [^;)]+;\s*([^;)]+)/)?.[1] || 'Android');
+  return ua.includes('Headless') ? 'teste automático' : 'outro';
+}
+
+function saude(t, m, agora) {
+  if (!m?.pronto || !t || agora - t.t > 3000) return ['falha', '✖ sem sinal'];
+  if (t.bps < t.alvoBps / 2 || (t.qps ?? 0) < 24) return ['atencao', '⚠ atenção'];
+  if (t.bateria && t.bateria.nivel < 15 && !t.bateria.carregando) return ['atencao', '⚠ bateria'];
+  if (!t.visivel) return ['atencao', '⚠ em segundo plano'];
+  return ['bom', '✔ bom'];
+}
+
+async function atualizar() {
+  const e = await (await fetch('/api/estado')).json();
+  $('url').textContent = e.urlCamera;
+  const caminhos = [...new Set([...LUGARES, ...Object.keys(e.mediamtx || {})])];
+  $('linhas').innerHTML = caminhos.map((l) => {
+    const t = e.telemetria[l], m = e.mediamtx?.[l];
+    if (!t && !m) return '';
+    const [cls, txt] = t ? saude(t, m, e.agora) : (m?.pronto ? ['bom', '✔ (sem telemetria)'] : ['falha', '✖ sem sinal']);
+    const faixas = m?.faixas?.join(', ') || '–';
+    return `<tr>
+      <td>${l}</td><td class="${cls}">${txt}</td><td>${m ? (m.pronto ? 'pronto' : 'aguardando') + ` · ${m.leitores} leitor(es)` : '–'}</td>
+      <td>${t?.codec?.replace('video/', '') || faixas}</td><td>${t ? fmtMb(t.bps) : '–'}</td><td>${t ? fmtMb(t.alvoBps) + (t.maxBitrateAplicado ? '' : ' (não aplicado)') : '–'}</td>
+      <td>${t?.camera?.largura ? `${t.camera.largura}×${t.camera.altura} @${Math.round(t.camera.qps)}` : '–'}</td>
+      <td>${t?.largura ? `${t.largura}×${t.altura}` : '–'}</td><td>${t?.qps ?? '–'}</td><td>${t?.limitacao ?? '–'}</td>
+      <td>${t?.rttMs != null ? t.rttMs + ' ms' : '–'}</td><td>${t?.perda != null ? (t.perda * 100).toFixed(1) + '%' : '–'}</td>
+      <td>${t?.bateria ? t.bateria.nivel + '%' + (t.bateria.carregando ? ' ⚡' : '') : '–'}</td><td>${t ? aparelho(t.userAgent) : (m?.origem || '–')}</td>
+      <td>${e.aparelhos && Object.values(e.aparelhos).includes(l) ? `<button data-liberar="${l}">liberar</button>` : ''}</td>
+    </tr>`;
+  }).join('');
+}
+
+document.addEventListener('click', async (ev) => {
+  const l = ev.target.dataset?.liberar;
+  if (l) await fetch('/api/liberar', { method: 'POST', body: JSON.stringify({ lugar: l }) });
+});
+
+$('mostrarVideo').addEventListener('change', (ev) => {
+  $('grade').innerHTML = ev.target.checked
+    ? LUGARES.map((l) => `<iframe src="/viewer/${l}?info=1" title="${l}"></iframe>`).join('')
+    : '';
+});
+
+setInterval(atualizar, 1000);
+atualizar();
+</script>
+</body>
+</html>

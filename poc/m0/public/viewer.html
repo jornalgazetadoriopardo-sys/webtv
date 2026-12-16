@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Viewer</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; background: #111; overflow: hidden; font-family: system-ui, sans-serif; }
+  video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #111; }
+  #neutro { position: absolute; inset: 0; display: grid; place-items: center; color: #777; font-size: 6vw; font-weight: 700; letter-spacing: .05em; }
+  #relogio, #info { position: absolute; left: 1.5vw; background: rgba(0,0,0,.7); color: #ff0; font: 700 3.4vw/1.2 ui-monospace, Consolas, monospace; padding: .3vw .8vw; }
+  #relogio { top: 1.5vw; left: auto; right: 1.5vw; }
+  #info { bottom: 1.5vw; font-size: 1.6vw; color: #fff; font-weight: 400; }
+</style>
+</head>
+<body>
+<div id="neutro"></div>
+<video id="v" autoplay muted playsinline></video>
+<div id="relogio" hidden></div>
+<div id="info" hidden></div>
+<script type="module">
+import { negociar, encerrarSessao, relogio, fmtMb } from '/comum.js';
+
+// Toca um caminho do MediaMTX por WHEP. Usado como fonte de navegador do OBS (spec 8).
+// /viewer/cam1  ou  /viewer?path=cam1   ·  ?relogio=1 mostra a hora local (para medir atraso)
+// ?info=1 mostra resolução, bitrate e atraso do buffer  ·  ?som=1 toca o áudio
+const params = new URLSearchParams(location.search);
+const caminho = params.get('path') || location.pathname.split('/')[2] || 'cam1';
+const v = document.getElementById('v');
+const neutro = document.getElementById('neutro');
+neutro.textContent = caminho.toUpperCase().replace(/^CAM(\d)/, 'CAM $1');
+v.muted = params.get('som') !== '1';
+
+let pc = null, sessao = null, timer = null;
+
+function semSinal() {
+  // Nunca mostrar mensagem de erro: só a tela neutra com o nome (spec 8).
+  v.style.visibility = 'hidden';
+  clearTimeout(timer);
+  timer = setTimeout(conectar, 2000);
+}
+
+async function conectar() {
+  encerrarSessao(sessao); sessao = null;
+  if (pc) { pc.onconnectionstatechange = null; pc.close(); }
+  v.srcObject = null;
+  pc = new RTCPeerConnection({ iceServers: [] });
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+  pc.ontrack = (e) => {
+    // Menor atraso possível no buffer de recepção.
+    try { e.receiver.jitterBufferTarget = 0; } catch {}
+    try { e.receiver.playoutDelayHint = 0; } catch {}
+    if (!v.srcObject) v.srcObject = new MediaStream();
+    v.srcObject.addTrack(e.track);
+  };
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') v.style.visibility = 'visible';
+    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) { v.srcObject = null; semSinal(); }
+  };
+  try {
+    sessao = await negociar(pc, `/mtx/${caminho}/whep`);
+  } catch {
+    v.srcObject = null;
+    semSinal();
+  }
+}
+
+if (params.get('relogio') === '1') {
+  const el = document.getElementById('relogio');
+  el.hidden = false;
+  (function quadro() { el.textContent = relogio(); requestAnimationFrame(quadro); })();
+}
+
+if (params.get('info') === '1') {
+  const el = document.getElementById('info');
+  el.hidden = false;
+  let ant = null;
+  setInterval(async () => {
+    if (!pc) return;
+    const rel = await pc.getStats();
+    rel.forEach((r) => {
+      if (r.type !== 'inbound-rtp' || r.kind !== 'video') return;
+      const bps = ant ? ((r.bytesReceived - ant.bytesReceived) * 8000) / (r.timestamp - ant.timestamp) : 0;
+      const buffer = ant && r.jitterBufferEmittedCount > ant.jitterBufferEmittedCount
+        ? ((r.jitterBufferDelay - ant.jitterBufferDelay) / (r.jitterBufferEmittedCount - ant.jitterBufferEmittedCount)) * 1000 : 0;
+      el.textContent = `${r.frameWidth ?? '–'}×${r.frameHeight ?? '–'} · ${r.framesPerSecond ?? '–'} qps · ${fmtMb(bps)} · buffer ${Math.round(buffer)} ms · perdidos ${r.packetsLost}`;
+      ant = r;
+    });
+  }, 1000);
+}
+
+window.addEventListener('pagehide', () => encerrarSessao(sessao));
+conectar();
+</script>
+</body>
+</html>

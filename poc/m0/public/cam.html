@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Câmera</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 15px/1.3 system-ui, sans-serif; overflow: hidden; }
+  video { position: fixed; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+  .barra { position: fixed; left: 0; right: 0; padding: 8px 12px; background: rgba(0,0,0,.55); display: flex; gap: 12px; align-items: center; }
+  #topo { top: 0; font-weight: 700; font-size: 18px; }
+  #topo .dir { margin-left: auto; }
+  #rodape { bottom: 0; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+  #rodape select { margin-left: auto; font-size: 15px; }
+  #estado.ruim { color: #ff8a80; }
+  #aviso, #deite { position: fixed; inset: 0; display: none; place-items: center; text-align: center; padding: 24px; background: rgba(0,0,0,.85); font-size: 22px; }
+  #aviso button { font-size: 20px; padding: 12px 24px; margin-top: 16px; }
+  @media (orientation: portrait) { #deite { display: grid; } }
+</style>
+</head>
+<body>
+<video id="v" autoplay muted playsinline></video>
+<div id="topo" class="barra"><span id="nome">CÂMERA</span><span class="dir" id="estado">iniciando…</span></div>
+<div id="rodape" class="barra">
+  <span id="stats">—</span>
+  <select id="qualidade" aria-label="Qualidade">
+    <option value="alta">Alta 1080p · 6 Mb</option>
+    <option value="media">Média 720p · 3,5 Mb</option>
+    <option value="baixa">Baixa 540p · 1,5 Mb</option>
+  </select>
+</div>
+<div id="deite">↻<br>Deite o celular</div>
+<div id="aviso"><div><div id="avisoTexto"></div><button id="avisoBotao" hidden>Começar</button></div></div>
+
+<script type="module">
+import { negociar, encerrarSessao, ESPERAS_RECONEXAO, fmtMb } from '/comum.js';
+
+// Prova de conceito M0: publica a câmera traseira por WHIP em H.264 e mede o que sai de fato.
+const QUALIDADES = {
+  alta:  { largura: 1920, altura: 1080, bps: 6_000_000 },
+  media: { largura: 1280, altura: 720,  bps: 3_500_000 },
+  baixa: { largura: 960,  altura: 540,  bps: 1_500_000 },
+};
+const params = new URLSearchParams(location.search);
+const codigo = params.get('t') || '';
+const $ = (id) => document.getElementById(id);
+
+let anterior = null, lugar = null, fluxo = null, pc = null, sessao = null, tentativa = 0, wakeLock = null;
+let qualidade = params.get('q') in QUALIDADES ? params.get('q') : 'alta';
+$('qualidade').value = qualidade;
+
+function idDoAparelho() {
+  let id = localStorage.getItem('mesa.id');
+  if (!id) { id = crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2); localStorage.setItem('mesa.id', id); }
+  return id;
+}
+
+function avisar(texto, botao = false) {
+  $('aviso').style.display = texto ? 'grid' : 'none';
+  $('avisoTexto').textContent = texto || '';
+  $('avisoBotao').hidden = !botao;
+}
+
+function estado(texto, ruim = false) { $('estado').textContent = texto; $('estado').className = ruim ? 'ruim' : ''; }
+
+async function entrar() {
+  const r = await fetch(`/api/entrar?t=${encodeURIComponent(codigo)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: idDoAparelho() }) });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).erro || `entrada recusada (${r.status})`);
+  lugar = (await r.json()).lugar;
+  $('nome').textContent = lugar.replace('cam', 'CAM ');
+}
+
+async function abrirCamera() {
+  const q = QUALIDADES[qualidade];
+  fluxo?.getTracks().forEach((t) => t.stop());
+  fluxo = await navigator.mediaDevices.getUserMedia({
+    audio: false, // áudio desligado por padrão (spec 5.2)
+    video: { facingMode: { ideal: 'environment' }, width: { ideal: q.largura }, height: { ideal: q.altura }, frameRate: { ideal: 30, max: 30 } },
+  });
+  const trilha = fluxo.getVideoTracks()[0];
+  if ('contentHint' in trilha) trilha.contentHint = 'motion';
+  $('v').srcObject = fluxo;
+}
+
+function preferirH264(transceptor) {
+  const caps = RTCRtpSender.getCapabilities?.('video');
+  if (!caps || !transceptor.setCodecPreferences) return;
+  const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264');
+  const resto = caps.codecs.filter((c) => c.mimeType.toLowerCase() !== 'video/h264');
+  if (h264.length) transceptor.setCodecPreferences([...h264, ...resto]);
+}
+
+async function aplicarBitrate() {
+  const envio = pc?.getSenders().find((s) => s.track?.kind === 'video');
+  if (!envio) return;
+  const p = envio.getParameters();
+  if (!p.encodings?.length) p.encodings = [{}];
+  p.encodings[0].maxBitrate = QUALIDADES[qualidade].bps;
+  p.encodings[0].maxFramerate = 30;
+  p.degradationPreference = 'maintain-framerate';
+  try { await envio.setParameters(p); } catch (e) { console.warn('setParameters', e); }
+}
+
+async function publicar() {
+  fecharConexao();
+  anterior = null;
+  pc = new RTCPeerConnection({ iceServers: [] });
+  const t = pc.addTransceiver(fluxo.getVideoTracks()[0], { direction: 'sendonly' });
+  preferirH264(t);
+  await aplicarBitrate();
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') { tentativa = 0; estado('no mosaico'); }
+    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) agendarReconexao();
+  };
+  sessao = await negociar(pc, `/mtx/${lugar}/whip?t=${encodeURIComponent(codigo)}`);
+  await aplicarBitrate();
+}
+
+function fecharConexao() {
+  encerrarSessao(sessao);
+  sessao = null;
+  if (pc) { pc.onconnectionstatechange = null; pc.close(); pc = null; }
+}
+
+let timerReconexao = null;
+function agendarReconexao() {
+  if (timerReconexao) return;
+  const espera = ESPERAS_RECONEXAO[Math.min(tentativa, ESPERAS_RECONEXAO.length - 1)];
+  tentativa++;
+  estado('reconectando…', true);
+  timerReconexao = setTimeout(async () => {
+    timerReconexao = null;
+    try {
+      if (!fluxo || fluxo.getVideoTracks()[0].readyState === 'ended') await abrirCamera();
+      await publicar();
+    } catch (e) { console.warn(e); agendarReconexao(); }
+  }, espera);
+}
+
+// ---------- telemetria (spec 5.4) ----------
+async function amostrar() {
+  if (!pc || !lugar) return;
+  const rel = await pc.getStats();
+  let saida = null, remoto = null, par = null, codec = null;
+  rel.forEach((r) => {
+    if (r.type === 'outbound-rtp' && r.kind === 'video') saida = r;
+    if (r.type === 'remote-inbound-rtp' && r.kind === 'video') remoto = r;
+    if (r.type === 'candidate-pair' && r.nominated && r.state === 'succeeded') par = r;
+  });
+  if (saida?.codecId) codec = rel.get(saida.codecId);
+  let bps = 0;
+  if (saida && anterior) bps = ((saida.bytesSent - anterior.bytesSent) * 8 * 1000) / (saida.timestamp - anterior.timestamp);
+  anterior = saida;
+
+  let bateria = null;
+  try { const b = await navigator.getBattery?.(); if (b) bateria = { nivel: Math.round(b.level * 100), carregando: b.charging }; } catch {}
+
+  const envio = pc.getSenders().find((s) => s.track?.kind === 'video');
+  const ajustes = fluxo?.getVideoTracks()[0]?.getSettings() || {};
+  const amostra = {
+    lugar, qualidade, t: Date.now(),
+    bps: Math.round(bps),
+    alvoBps: QUALIDADES[qualidade].bps,
+    maxBitrateAplicado: envio?.getParameters().encodings?.[0]?.maxBitrate ?? null,
+    qps: saida?.framesPerSecond ?? null,
+    largura: saida?.frameWidth ?? null, altura: saida?.frameHeight ?? null,
+    camera: { largura: ajustes.width, altura: ajustes.height, qps: ajustes.frameRate },
+    codec: codec?.mimeType ?? null,
+    codificador: saida?.encoderImplementation ?? null,
+    limitacao: saida?.qualityLimitationReason ?? null,
+    perda: remoto?.fractionLost ?? null,
+    pacotesPerdidos: remoto?.packetsLost ?? null,
+    rttMs: par?.currentRoundTripTime != null ? Math.round(par.currentRoundTripTime * 1000) : null,
+    bandaDisponivel: par?.availableOutgoingBitrate ?? null,
+    bateria,
+    visivel: document.visibilityState === 'visible',
+    conexao: pc.connectionState,
+  };
+  $('stats').textContent = [
+    fmtMb(amostra.bps), `${amostra.qps ?? '–'} qps`, `${amostra.largura ?? '–'}×${amostra.altura ?? '–'}`,
+    amostra.codec?.replace('video/', ''), amostra.limitacao && amostra.limitacao !== 'none' ? `limitado: ${amostra.limitacao}` : null,
+    amostra.rttMs != null ? `${amostra.rttMs} ms` : null, bateria ? `bateria ${bateria.nivel}%` : null,
+  ].filter(Boolean).join(' · ');
+  fetch(`/api/telemetria?t=${encodeURIComponent(codigo)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(amostra) }).catch(() => {});
+}
+
+// ---------- tela sempre ligada ----------
+async function manterTelaLigada() {
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch (e) { console.warn('wakeLock', e); }
+}
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible') return;
+  await manterTelaLigada();
+  // Ao voltar do segundo plano, reconecta se for preciso (spec 5.5).
+  if (!pc || pc.connectionState !== 'connected' || fluxo?.getVideoTracks()[0]?.readyState === 'ended') agendarReconexao();
+});
+
+$('qualidade').addEventListener('change', async (e) => {
+  qualidade = e.target.value;
+  const q = QUALIDADES[qualidade];
+  try { await fluxo.getVideoTracks()[0].applyConstraints({ width: { ideal: q.largura }, height: { ideal: q.altura }, frameRate: { ideal: 30, max: 30 } }); } catch (err) { console.warn(err); }
+  await aplicarBitrate();
+});
+
+async function comecar() {
+  avisar('');
+  try {
+    if (!codigo) throw new Error('Endereço sem o código do evento. Leia o QR code de novo.');
+    if (!window.isSecureContext) throw new Error('Página sem HTTPS: a câmera não pode ser aberta.');
+    await entrar();
+    estado('abrindo câmera…');
+    await abrirCamera();
+    await manterTelaLigada();
+    estado('conectando…');
+    await publicar();
+  } catch (e) {
+    console.error(e);
+    if (e.name === 'NotAllowedError') return avisar('Permita o uso da câmera e toque em Começar.', true);
+    if (!lugar || !fluxo) return avisar(e.message, true);
+    agendarReconexao();
+  }
+}
+$('avisoBotao').addEventListener('click', comecar);
+window.addEventListener('pagehide', fecharConexao);
+setInterval(amostrar, 1000);
+comecar();
+</script>
+</body>
+</html>

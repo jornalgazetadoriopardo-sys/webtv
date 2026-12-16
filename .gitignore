@@ -1,0 +1,5 @@
+node_modules/
+bin/
+certs/
+poc/m0/resultados/
+*.log

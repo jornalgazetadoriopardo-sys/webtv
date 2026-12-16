@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Relógio M0</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; }
+  body { display: grid; place-items: center; font: 700 13vw/1 ui-monospace, Consolas, monospace; }
+  small { display: block; font-size: 2.2vw; font-weight: 400; text-align: center; color: #aaa; margin-top: 2vw; }
+</style>
+</head>
+<body>
+<div><span id="r">--:--:--.---</span><small>Filme esta tela com o celular. Abra o viewer com ?relogio=1 e tire um print: atraso = relógio do viewer − relógio filmado.</small></div>
+<script type="module">
+  import { relogio } from '/comum.js';
+  const el = document.getElementById('r');
+  (function quadro() { el.textContent = relogio(); requestAnimationFrame(quadro); })();
+</script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{
+  "mediamtx": {
+    "versao": "v1.22.1",
+    "arquivos": {
+      "win32-x64": {
+        "url": "https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_windows_amd64.zip",
+        "sha256": "6e089bab90e6bc95ac1493665935c27c6f0c317df085785f14ed704c366b80a2"
+      },
+      "linux-x64": {
+        "url": "https://github.com/bluenviron/mediamtx/releases/download/v1.22.1/mediamtx_v1.22.1_linux_amd64.tar.gz",
+        "sha256": "654fefeaefacec7af6b439ab918cddef24189111a50a6df23ee29aa0c0c31d13"
+      }
+    }
+  },
+  "ffmpeg": {
+    "versao": "n8.1.4 (BtbN autobuild-2026-12-15-12-47)",
+    "arquivos": {
+      "win32-x64": {
+        "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-15-12-47/ffmpeg-n8.1.4-24-ge1b5b997de-win64-gpl-8.1.zip",
+        "sha256": "d02fa58f282ba9d81078fb00cb4074274ed6c91a6aac883cbedfab8d641222a9"
+      },
+      "linux-x64": {
+        "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-12-15-12-47/ffmpeg-n8.1.4-24-ge1b5b997de-linux64-gpl-8.1.tar.xz",
+        "sha256": "741f52d90de563cca958c24441489720710e0fb7fbcab6e385efec7e3bdaf883"
+      }
+    }
+  }
+}

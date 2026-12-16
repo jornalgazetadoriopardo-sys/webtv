@@ -1,0 +1,22 @@
+{
+  "name": "mesa-de-corte",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Mesa de corte para WebTV: celulares como câmeras, corte e envio para YouTube e Facebook.",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "m0": "node poc/m0/server.mjs",
+    "m0:obs": "node poc/m0/obs-m0.mjs",
+    "m0:repasse": "node poc/m0/repasse.mjs",
+    "m0:teste": "node scripts/teste-m0.mjs",
+    "camera-falsa": "node scripts/camera-falsa.mjs"
+  },
+  "dependencies": {
+    "obs-websocket-js": "^5.0.6",
+    "qrcode": "^1.5.4"
+  }
+}
