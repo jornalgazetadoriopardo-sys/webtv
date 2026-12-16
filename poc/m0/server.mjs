@@ -23,7 +23,11 @@ const PUBLICO = join(AQUI, 'public');
 const RESULTADOS = join(AQUI, 'resultados');
 mkdirSync(RESULTADOS, { recursive: true });
 
-const PORTA_HTTPS = Number(process.env.MESA_HTTPS_PORT || 443);
+// Só para teste sem domínio: celulares entram por http://IP:porta e o Chrome do Android
+// trata esse endereço como seguro pela opção "unsafely-treat-insecure-origin-as-secure".
+// Não serve para iPhone nem para ajudantes (veja docs/m0-prova-de-conceito.md).
+const SEM_HTTPS = process.env.MESA_SEM_HTTPS === '1';
+const PORTA_HTTPS = Number(process.env.MESA_HTTPS_PORT || (SEM_HTTPS ? 8080 : 443));
 const PORTA_HTTP = Number(process.env.MESA_HTTP_PORT || 8787);
 const CERT = process.env.MESA_CERT || join(RAIZ, 'certs', 'cert.pem');
 const CHAVE = process.env.MESA_KEY || join(RAIZ, 'certs', 'key.pem');
@@ -35,7 +39,10 @@ const MTX_WEBRTC = 'http://127.0.0.1:8889';
 const MTX_API = 'http://127.0.0.1:9997';
 const LUGARES = ['cam1', 'cam2', 'cam3', 'cam4', 'cam5', 'cam6'];
 
-const urlCamera = `https://${NOME}${PORTA_HTTPS === 443 ? '' : ':' + PORTA_HTTPS}/cam?t=${CODIGO}`;
+const esquema = SEM_HTTPS ? 'http' : 'https';
+const portaPadrao = SEM_HTTPS ? 80 : 443;
+const origemCelulares = `${esquema}://${NOME}${PORTA_HTTPS === portaPadrao ? '' : ':' + PORTA_HTTPS}`;
+const urlCamera = `${origemCelulares}/cam?t=${CODIGO}`;
 const arqTelemetria = join(RESULTADOS, `telemetria-${new Date().toISOString().slice(0, 10)}.jsonl`);
 
 function ipDaRede() {
@@ -229,7 +236,17 @@ http.createServer((req, res) => tratar(req, res, true)).listen(PORTA_HTTP, '127.
   console.log(`✔ Painel local:   http://127.0.0.1:${PORTA_HTTP}/painel`);
 });
 
-if (existsSync(CERT) && existsSync(CHAVE)) {
+if (SEM_HTTPS) {
+  http
+    .createServer((req, res) => tratar(req, res, false))
+    .listen(PORTA_HTTPS, '0.0.0.0', () => {
+      console.log(`⚠ MODO DE TESTE SEM HTTPS. Celulares: ${urlCamera}`);
+      console.log(`  No Chrome do Android, abra chrome://flags/#unsafely-treat-insecure-origin-as-secure,`);
+      console.log(`  ative, escreva ${origemCelulares} e reinicie o Chrome.`);
+      console.log(`  IP na rede: ${IP} · código do evento: ${CODIGO}`);
+    })
+    .on('error', (e) => console.error(`✖ HTTP na porta ${PORTA_HTTPS}: ${e.message}`));
+} else if (existsSync(CERT) && existsSync(CHAVE)) {
   https
     .createServer({ cert: readFileSync(CERT), key: readFileSync(CHAVE) }, (req, res) => tratar(req, res, false))
     .listen(PORTA_HTTPS, '0.0.0.0', () => {
@@ -239,6 +256,6 @@ if (existsSync(CERT) && existsSync(CHAVE)) {
     .on('error', (e) => console.error(`✖ HTTPS na porta ${PORTA_HTTPS}: ${e.message}`));
 } else {
   console.error(`✖ Sem certificado em ${CERT} e ${CHAVE}: os celulares não vão conseguir entrar.`);
-  console.error('  Veja docs/m0-prova-de-conceito.md, seção "Certificado".');
+  console.error('  Veja docs/m0-prova-de-conceito.md, seção "Certificado". Para teste rápido no Android sem domínio: MESA_SEM_HTTPS=1.');
 }
 console.log(`  Telemetria gravada em ${arqTelemetria}`);

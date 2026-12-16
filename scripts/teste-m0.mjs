@@ -8,12 +8,18 @@
 // Confere: entrada com código, lugar estável depois de recarregar, publicação WHIP chegando ao
 // MediaMTX, telemetria, viewer WHEP tocando, e as recusas (sem código, painel fora do 127.0.0.1).
 import { createRequire } from 'node:module';
+import os from 'node:os';
 
 const require = createRequire(import.meta.url);
 let playwright;
 try { playwright = require('playwright'); } catch { playwright = createRequire(process.env.NODE_PATH + '/').call(null, 'playwright'); }
 
-const HTTPS = `https://127.0.0.1:${process.env.MESA_HTTPS_PORT || 443}`;
+// Com MESA_SEM_HTTPS=1, testa o modo sem HTTPS pelo IP da rede, como um Android com a opção do Chrome ligada.
+const SEM_HTTPS = process.env.MESA_SEM_HTTPS === '1';
+const ipRede = process.env.MESA_IP || Object.values(os.networkInterfaces()).flat().find((i) => i?.family === 'IPv4' && !i.internal)?.address;
+const HTTPS = SEM_HTTPS
+  ? `http://${ipRede}:${process.env.MESA_HTTPS_PORT || 8080}`
+  : `https://127.0.0.1:${process.env.MESA_HTTPS_PORT || 443}`;
 const LOCAL = `http://127.0.0.1:${process.env.MESA_HTTP_PORT || 8787}`;
 const CODIGO = process.env.MESA_CODIGO || 'teste123';
 const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -36,7 +42,9 @@ async function aguardar(fn, limiteMs = 15000) {
 }
 
 const navegador = await playwright.chromium.launch({
-  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  // O Chromium completo respeita a opção de origem segura; o headless shell ignora.
+  ...(SEM_HTTPS ? { channel: 'chromium' } : {}),
+  args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(SEM_HTTPS ? [`--unsafely-treat-insecure-origin-as-secure=${HTTPS}`] : [])],
 });
 try {
   // ---------- recusas ----------
@@ -83,11 +91,11 @@ try {
     const t = e.telemetria[lugar];
     return e.mediamtx?.[lugar]?.pronto && t && e.agora - t.t < 1500 ? lugarNaPagina() : null;
   });
-  conferir(depois === lugar, 'depois de recarregar, volta ao mesmo lugar', `${lugar} → ${depois}`);
+  conferir(!!lugar && depois === lugar, 'depois de recarregar, volta ao mesmo lugar', `${lugar} → ${depois}`);
 
   // ---------- viewer (o que o OBS veria) ----------
   const ctxLocal = await navegador.newContext();
-  for (const caminho of [lugar, 'cam5']) {
+  for (const caminho of [lugar, 'cam5'].filter(Boolean)) {
     if (caminho === 'cam5' && !e1.mediamtx?.cam5?.pronto) { console.log('… cam5 sem câmera falsa, pulando'); continue; }
     const v = await ctxLocal.newPage();
     await v.goto(`${LOCAL}/viewer/${caminho}?info=1`);

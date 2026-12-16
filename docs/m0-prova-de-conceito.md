@@ -2,6 +2,8 @@
 
 Roteiro para responder às cinco perguntas da seção 14 da [especificação](especificacao-v1.md) com medições de verdade, usando um Android e um iPhone. O código em `poc/m0/` é descartável: serve para medir, e o que der certo vira a base da M1 (que será em TypeScript).
 
+> **Situação em 16/12/2026:** ainda sem domínio e com o iPhone em espera. Por enquanto o teste é só com Android, no modo sem HTTPS (abaixo). As perguntas 1 (parte iPhone) e 2 ficam para quando houver domínio.
+
 Ao terminar, preencha a seção **Resultados** no fim deste arquivo e **pare para revisar antes de seguir para a M1**.
 
 ## O que já foi testado sem celular
@@ -29,7 +31,7 @@ Nada disso responde às perguntas da M0, que dependem de celulares, Wi-Fi, OBS n
 2. No OBS: Ferramentas → Configurações do servidor WebSocket → ativar, anotar a senha.
 3. Cabo de rede no computador, Wi-Fi 5 GHz do roteador da transmissão para os celulares, isolamento entre clientes desligado.
 4. Reserve um IP fixo para o computador no roteador (por exemplo `192.168.8.10`).
-5. Firewall do Windows: liberar entrada em **TCP 443** e **UDP 8189** só para rede privada.
+5. Firewall do Windows: liberar entrada em **TCP 443** (ou **TCP 8080** no modo sem domínio) e **UDP 8189**, só para rede privada. Na primeira vez que o Node e o MediaMTX abrirem, o Windows pergunta: marque "Redes privadas".
 6. Na pasta do projeto, dar dois cliques em `iniciar-m0.bat`. Na primeira vez ele instala as dependências e baixa MediaMTX e FFmpeg, conferindo o SHA-256 de cada arquivo.
 
 Variáveis opcionais (defina antes de `npm run m0`):
@@ -38,13 +40,26 @@ Variáveis opcionais (defina antes de `npm run m0`):
 |---|---|---|
 | `MESA_HOST` | Nome que vai no QR, por exemplo `mesa.dominio.com.br` | IP da rede |
 | `MESA_IP` | IP da rede, se a detecção automática errar a placa | primeira placa IPv4 |
-| `MESA_HTTPS_PORT` | Porta HTTPS para os celulares | 443 |
+| `MESA_HTTPS_PORT` | Porta para os celulares | 443 (8080 sem HTTPS) |
+| `MESA_SEM_HTTPS` | `1` liga o modo de teste sem domínio, só Android | desligado |
 | `MESA_HTTP_PORT` | Porta local do painel e dos viewers | 8787 |
 | `MESA_CODIGO` | Código do evento no QR | sorteado a cada início |
 | `MESA_CERT`, `MESA_KEY` | Certificado e chave | `certs/cert.pem`, `certs/key.pem` |
 | `OBS_SENHA` | Senha do obs-websocket (scripts `m0:obs`) | nenhuma |
 
 ## Certificado
+
+### Enquanto não há domínio: Android sem HTTPS (só teste)
+
+1. No computador: dois cliques em `iniciar-m0-android-sem-dominio.bat` (ou `MESA_SEM_HTTPS=1 npm run m0`). O terminal mostra o endereço, algo como `http://192.168.8.10:8080`.
+2. No Chrome do Android, abra `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, ative a opção, escreva o endereço do passo 1 (só o começo, sem `/cam`) e toque em "Relaunch".
+3. Leia o QR do painel. A câmera abre normalmente.
+
+O vídeo continua criptografado (o WebRTC sempre é); só a página vai sem HTTPS. As medições das perguntas 1, 3, 4 e 5 valem do mesmo jeito. Não serve para iPhone nem para ajudantes: é só para destravar os testes.
+
+Se o endereço do computador mudar, a opção do Chrome precisa ser editada. Por isso vale reservar o IP no roteador.
+
+### Com domínio
 
 A pergunta 2 testa justamente isto. Dois caminhos:
 
